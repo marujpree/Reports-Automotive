@@ -16,7 +16,7 @@ class _ReportPDF(FPDF):
         self.set_font("Helvetica", "B", 10)
         self.set_text_color(100, 100, 100)
         header_text = (
-            f"{self.dealer_name} \u2014 AutoReport" if self.dealer_name
+            f"{self.dealer_name} - AutoReport" if self.dealer_name
             else "AutoReport - Car Inventory Analysis"
         )
         self.cell(0, 8, header_text, align="R")
@@ -32,6 +32,16 @@ class _ReportPDF(FPDF):
         self.cell(0, 8, f"Page {self.page_no()}/{{nb}}", align="C")
 
 
+def _hhi_label(hhi: float) -> str:
+    if hhi >= 0.5:
+        return "severe single-make concentration"
+    if hhi >= 0.25:
+        return "high concentration"
+    if hhi >= 0.15:
+        return "moderate concentration"
+    return "diversified portfolio"
+
+
 def build_pdf(
     stats: dict,
     flagged_df: pd.DataFrame,
@@ -40,9 +50,14 @@ def build_pdf(
     age_hist_bytes: bytes = None,
     msrp_type_bytes: bytes = None,
     top_models_bytes: bytes = None,
+    cohort_bytes: bytes = None,
     threshold: int = DAYS_THRESHOLD,
     dealer_name: str = None,
+    present: set[str] | None = None,
 ) -> bytes:
+    if present is None:
+        present = set(stats.get("present", ["Status", "Mileage"]))
+
     pdf = _ReportPDF(dealer_name=dealer_name, orientation="P", unit="mm", format="A4")
     pdf.alias_nb_pages()
     pdf.set_auto_page_break(auto=True, margin=18)
@@ -64,16 +79,17 @@ def build_pdf(
     pdf.ln(6)
 
     # ── Table of Contents ─────────────────────────────────────────────────────
-    sections = [
-        "Executive Summary",
-        "Summary",
-        "Inventory Status",
-        "Inventory by Make",
-    ]
+    sections = ["Executive Summary", "Summary"]
+    if "Status" in present:
+        sections.append("Inventory Status")
+    sections.append("Aging & Carrying Cost")
+    sections.append("Inventory by Make")
+    if cohort_bytes:
+        sections.append("Inventory Aging Cohorts")
     if age_hist_bytes:
         sections.append("Days on Lot Distribution")
     if msrp_type_bytes:
-        sections.append("Avg MSRP: New vs Used")
+        sections.append("Avg MSRP by Stock Type")
     if top_models_bytes:
         sections.append("Top 10 Models")
     sections.append(f"Flagged Vehicles (>{threshold} days)")
@@ -82,7 +98,7 @@ def build_pdf(
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(60, 60, 60)
     for name in sections:
-        pdf.cell(0, 6, f"  \u2022  {name}", ln=True)
+        pdf.cell(0, 6, f"  -  {name}", ln=True)
     pdf.ln(6)
 
     # ── Executive Summary ─────────────────────────────────────────────────────
@@ -92,12 +108,17 @@ def build_pdf(
     flagged_count = len(flagged_df)
     pct = stats.get("pct_flagged", 0.0)
     vehicle_word = "vehicle" if flagged_count == 1 else "vehicles"
+    hhi = stats.get("hhi", 0.0)
+    carrying_total = stats.get("carrying_cost_total", 0.0)
+
     exec_text = (
         f"This inventory contains {total:,} vehicles across {num_makes} make"
         f"{'s' if num_makes != 1 else ''}. "
         f"{flagged_count} {vehicle_word} ({pct}%) have exceeded the "
         f"{threshold}-day flagging threshold. "
-        f"Total inventory value is ${stats.get('total_value', 0):,.2f}."
+        f"Total inventory value is ${stats.get('total_value', 0):,.2f}, "
+        f"with an estimated ${carrying_total:,.2f} in cumulative carrying cost. "
+        f"Make-concentration index (HHI) is {hhi:.2f} - {_hhi_label(hhi)}."
     )
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(50, 50, 50)
@@ -111,11 +132,18 @@ def build_pdf(
         ("Total vehicles", str(stats["total"])),
         ("New", str(stats["new_count"])),
         ("Used", str(stats["used_count"])),
+    ]
+    if stats.get("demo_count", 0) > 0:
+        summary_rows.append(("Demo", str(stats["demo_count"])))
+    summary_rows += [
         ("Avg MSRP", f"${stats['avg_msrp']:,.2f}"),
         ("Min MSRP", f"${stats.get('min_msrp', 0):,.2f}  (#{stats.get('min_msrp_stock', 'N/A')})"),
         ("Max MSRP", f"${stats.get('max_msrp', 0):,.2f}  (#{stats.get('max_msrp_stock', 'N/A')})"),
         ("Total Inventory Value", f"${stats.get('total_value', 0):,.2f}"),
-        ("Avg Mileage", f"{stats['avg_mileage']:,} mi"),
+    ]
+    if "Mileage" in present:
+        summary_rows.append(("Avg Mileage", f"{stats['avg_mileage']:,} mi"))
+    summary_rows += [
         ("Avg Age (days on lot)", f"{stats['avg_age']} days"),
         ("Median Age (days on lot)", f"{stats.get('median_age', 'N/A')} days"),
         (f"Flagged (>{threshold} days)", f"{len(flagged_df)}  ({stats.get('pct_flagged', 0.0)}%)"),
@@ -123,21 +151,38 @@ def build_pdf(
     _two_col_table(pdf, summary_rows)
     pdf.ln(6)
 
-    # ── Inventory Status ──────────────────────────────────────────────────────
-    _section_heading(pdf, "Inventory Status")
-    status_rows = [(k, str(v)) for k, v in stats.get("status_counts", {}).items()]
-    if status_rows:
-        _two_col_table(pdf, status_rows)
-    else:
-        pdf.set_font("Helvetica", "I", 10)
-        pdf.set_text_color(120, 120, 120)
-        pdf.cell(0, 8, "No status data available.", ln=True)
+    # ── Inventory Status (only when Status column was supplied) ───────────────
+    if "Status" in present:
+        _section_heading(pdf, "Inventory Status")
+        status_rows = [(k, str(v)) for k, v in stats.get("status_counts", {}).items()]
+        if status_rows:
+            _two_col_table(pdf, status_rows)
+        else:
+            pdf.set_font("Helvetica", "I", 10)
+            pdf.set_text_color(120, 120, 120)
+            pdf.cell(0, 8, "No status data available.", ln=True)
+        pdf.ln(6)
+
+    # ── Aging & Carrying Cost ─────────────────────────────────────────────────
+    _section_heading(pdf, "Aging & Carrying Cost")
+    cohort_counts = stats.get("cohort_counts", {})
+    aging_rows = [(label, str(count)) for label, count in cohort_counts.items()]
+    aging_rows.append(("Total carrying cost", f"${stats.get('carrying_cost_total', 0):,.2f}"))
+    aging_rows.append(("Carrying cost (flagged only)", f"${stats.get('carrying_cost_flagged', 0):,.2f}"))
+    aging_rows.append(("Make-concentration (HHI)", f"{hhi:.4f} - {_hhi_label(hhi)}"))
+    _two_col_table(pdf, aging_rows)
     pdf.ln(6)
 
     # ── Chart: Inventory by Make ──────────────────────────────────────────────
     _section_heading(pdf, "Inventory by Make")
     pdf.image(io.BytesIO(chart_bytes), x=pdf.l_margin, w=usable_width)
     pdf.ln(4)
+
+    # ── Chart: Aging cohorts ──────────────────────────────────────────────────
+    if cohort_bytes:
+        _section_heading(pdf, "Inventory Aging Cohorts")
+        pdf.image(io.BytesIO(cohort_bytes), x=pdf.l_margin, w=usable_width * 0.85)
+        pdf.ln(4)
 
     # ── Chart: Age histogram ──────────────────────────────────────────────────
     if age_hist_bytes:
@@ -147,8 +192,8 @@ def build_pdf(
 
     # ── Chart: MSRP by type ───────────────────────────────────────────────────
     if msrp_type_bytes:
-        _section_heading(pdf, "Avg MSRP: New vs Used")
-        pdf.image(io.BytesIO(msrp_type_bytes), x=pdf.l_margin, w=usable_width * 0.55)
+        _section_heading(pdf, "Avg MSRP by Stock Type")
+        pdf.image(io.BytesIO(msrp_type_bytes), x=pdf.l_margin, w=usable_width * 0.6)
         pdf.ln(4)
 
     # ── Chart: Top 10 Models ──────────────────────────────────────────────────
@@ -158,20 +203,25 @@ def build_pdf(
         pdf.ln(4)
 
     # ── Flagged vehicles ──────────────────────────────────────────────────────
-    _section_heading(pdf, "Flagged Vehicles — Anomaly Report")
+    _section_heading(pdf, "Flagged Vehicles - Anomaly Report")
 
     if flagged_df.empty:
         pdf.set_font("Helvetica", "I", 10)
         pdf.set_text_color(120, 120, 120)
         pdf.cell(0, 8, "No flagged vehicles.", ln=True)
     else:
-        display_cols = ["StockNo", "VIN", "Year", "MakeName", "ModelName", "Age", "MSRP", "StockType", "FaultReasons"]
-        # FaultReasons may not exist if caller passes old-style flagged_df
+        display_cols = [
+            "StockNo", "VIN", "Year", "MakeName", "ModelName",
+            "Age", "MSRP", "StockType",
+            "CarryingCost", "RecommendedCut$",
+            "FaultReasons",
+        ]
         available = [c for c in display_cols if c in flagged_df.columns]
         col_widths_map = {
-            "StockNo": 16, "VIN": 28, "Year": 10, "MakeName": 22,
-            "ModelName": 30, "Age": 12, "MSRP": 20, "StockType": 16,
-            "FaultReasons": 36,
+            "StockNo": 14, "VIN": 26, "Year": 9, "MakeName": 18,
+            "ModelName": 22, "Age": 9, "MSRP": 16, "StockType": 13,
+            "CarryingCost": 16, "RecommendedCut$": 18,
+            "FaultReasons": 30,
         }
         widths = [col_widths_map[c] for c in available]
         _flagged_table(pdf, available, flagged_df[available], widths)
@@ -209,7 +259,6 @@ def _two_col_table(pdf: FPDF, rows: list[tuple[str, str]]):
 def _data_table(pdf: FPDF, headers: list[str], df: pd.DataFrame, col_widths: list[int]):
     row_h = 6
 
-    # Header row
     pdf.set_fill_color(37, 99, 235)
     pdf.set_text_color(255, 255, 255)
     pdf.set_font("Helvetica", "B", 9)
@@ -217,7 +266,6 @@ def _data_table(pdf: FPDF, headers: list[str], df: pd.DataFrame, col_widths: lis
         pdf.cell(w, row_h + 1, header, border=0, fill=True)
     pdf.ln(row_h + 1)
 
-    # Data rows
     pdf.set_font("Helvetica", "", 8)
     for i, (_, row) in enumerate(df.iterrows()):
         fill = i % 2 == 0
@@ -230,24 +278,23 @@ def _data_table(pdf: FPDF, headers: list[str], df: pd.DataFrame, col_widths: lis
 
 
 def _flagged_table(pdf: FPDF, headers: list[str], df: pd.DataFrame, col_widths: list[int]):
-    """Like _data_table but formats MSRP and highlights 90+ day rows in red."""
+    """Like _data_table but formats currency columns and highlights 90+ day rows in red."""
     row_h = 6
     high_age = 90
+    currency_cols = {"MSRP", "CarryingCost", "RecommendedCut$"}
 
-    # Header row
     pdf.set_fill_color(37, 99, 235)
     pdf.set_text_color(255, 255, 255)
-    pdf.set_font("Helvetica", "B", 9)
+    pdf.set_font("Helvetica", "B", 8)
     for header, w in zip(headers, col_widths):
         pdf.cell(w, row_h + 1, header, border=0, fill=True)
     pdf.ln(row_h + 1)
 
-    # Data rows
-    pdf.set_font("Helvetica", "", 8)
+    pdf.set_font("Helvetica", "", 7)
     for i, (_, row) in enumerate(df.iterrows()):
         age_val = row.get("Age", 0)
         if pd.notna(age_val) and age_val > high_age:
-            pdf.set_fill_color(254, 226, 226)  # red-50 tint
+            pdf.set_fill_color(254, 226, 226)
         elif i % 2 == 0:
             pdf.set_fill_color(250, 250, 250)
         else:
@@ -256,7 +303,7 @@ def _flagged_table(pdf: FPDF, headers: list[str], df: pd.DataFrame, col_widths: 
         pdf.set_text_color(40, 40, 40)
         for col, w in zip(headers, col_widths):
             if pd.notna(row[col]):
-                if col == "MSRP":
+                if col in currency_cols:
                     val = f"${float(row[col]):,.0f}"
                 else:
                     val = str(row[col])

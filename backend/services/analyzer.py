@@ -1,31 +1,44 @@
 import pandas as pd
 
-from config import DAYS_THRESHOLD, HIGH_MILEAGE_THRESHOLD, PRICE_ZSCORE_THRESHOLD
+from config import (
+    CARRYING_COST_APR,
+    DAYS_THRESHOLD,
+    HIGH_MILEAGE_THRESHOLD,
+    PRICE_ZSCORE_THRESHOLD,
+    RECOMMENDED_CUT_BANDS,
+    REQUIRED_COLUMNS,
+    STOCKTYPE_DEMO_VALUES,
+    STOCKTYPE_NEW_VALUES,
+    STOCKTYPE_USED_VALUES,
+)
+
+
+COHORT_BINS = [0, 30, 60, 90, 180, float("inf")]
+COHORT_LABELS = ["0-30", "30-60", "60-90", "90-180", "180+"]
 
 
 # ── Fault detection ────────────────────────────────────────────────────────────
 
-def _detect_faults(df: pd.DataFrame, threshold: int) -> pd.DataFrame:
-    """
-    Run 5 anomaly checks across the full DataFrame.
+def _detect_faults(df: pd.DataFrame, threshold: int, present: set[str]) -> pd.DataFrame:
+    """Run anomaly checks across the full DataFrame.
 
-    Each check appends a reason string to the FaultReasons column.
-    A vehicle is considered flagged if FaultReasons is non-empty.
-    Checks are non-exclusive — a vehicle can fail multiple checks.
+    Each check appends a reason string to the FaultReasons column. A vehicle is
+    considered flagged if FaultReasons is non-empty. Checks are non-exclusive.
+    Mileage-dependent checks are skipped when the column wasn't supplied.
     """
     result = df.copy()
     result["FaultReasons"] = ""
 
-    # 1 — Duplicate VINs
-    dup_mask = result.duplicated(subset=["VIN"], keep=False)
+    # 1 — Duplicate VINs (ignore blanks; many DMS exports have unfilled VINs)
+    vin_nonblank = result["VIN"].notna() & (result["VIN"].astype(str).str.strip() != "")
+    dup_mask = result.duplicated(subset=["VIN"], keep=False) & vin_nonblank
     result.loc[dup_mask, "FaultReasons"] += "Duplicate VIN; "
 
-    # 2 — High-mileage outliers (Used vehicles only)
-    hi_mask = (
-        (result["StockType"] == "Used")
-        & (result["Mileage"] > HIGH_MILEAGE_THRESHOLD)
-    )
-    result.loc[hi_mask, "FaultReasons"] += f"High Mileage (>{HIGH_MILEAGE_THRESHOLD:,}); "
+    # 2 — High-mileage outliers (only when Mileage was supplied)
+    if "Mileage" in present:
+        used_mask = result["StockType"].isin(STOCKTYPE_USED_VALUES)
+        hi_mask = used_mask & (result["Mileage"] > HIGH_MILEAGE_THRESHOLD)
+        result.loc[hi_mask, "FaultReasons"] += f"High Mileage (>{HIGH_MILEAGE_THRESHOLD:,}); "
 
     # 3 — Pricing anomalies (MSRP z-score)
     prices = result["MSRP"].dropna()
@@ -34,8 +47,12 @@ def _detect_faults(df: pd.DataFrame, threshold: int) -> pd.DataFrame:
         price_mask = z.abs() > PRICE_ZSCORE_THRESHOLD
         result.loc[price_mask, "FaultReasons"] += f"Pricing Anomaly (z>{PRICE_ZSCORE_THRESHOLD}); "
 
-    # 4 — Missing required fields (NaN in numeric cols after coercion in parser)
-    missing_mask = result[["MSRP", "Mileage", "Age"]].isna().any(axis=1)
+    # 4 — Missing required fields. Only check columns that are actually required
+    # and present — otherwise an absent optional column would flag every row.
+    numeric_required = [c for c in ("MSRP", "Age") if c in REQUIRED_COLUMNS]
+    if "Mileage" in present:
+        numeric_required.append("Mileage")
+    missing_mask = result[numeric_required].isna().any(axis=1)
     result.loc[missing_mask, "FaultReasons"] += "Missing Required Field; "
 
     # 5 — Stale inventory (Age > threshold days on lot)
@@ -46,21 +63,75 @@ def _detect_faults(df: pd.DataFrame, threshold: int) -> pd.DataFrame:
     return result
 
 
+# ── Phase 1 helpers ────────────────────────────────────────────────────────────
+
+def _carrying_cost(msrp: pd.Series, age: pd.Series) -> pd.Series:
+    """Estimated floor-plan carrying cost per row: MSRP * APR / 365 * Age."""
+    return (msrp.fillna(0) * CARRYING_COST_APR / 365.0) * age.fillna(0)
+
+
+def _recommended_cut_pct(age) -> float:
+    """Return the recommended price cut percentage for a given age, or 0.0."""
+    if pd.isna(age):
+        return 0.0
+    pct = 0.0
+    for min_age, band_pct in RECOMMENDED_CUT_BANDS:
+        if age >= min_age:
+            pct = band_pct
+    return pct
+
+
+def _herfindahl(counts: dict) -> float:
+    """Concentration index (0–1). 1.0 = single make; lower = more diverse."""
+    total = sum(counts.values())
+    if total == 0:
+        return 0.0
+    return round(sum((c / total) ** 2 for c in counts.values()), 4)
+
+
+def _cohort_counts(ages: pd.Series) -> dict:
+    """Bucket ages into the 5 standard aging cohorts. Skips NaN ages."""
+    valid = ages.dropna()
+    if valid.empty:
+        return {label: 0 for label in COHORT_LABELS}
+    cuts = pd.cut(valid, bins=COHORT_BINS, labels=COHORT_LABELS, right=False)
+    counts = cuts.value_counts().reindex(COHORT_LABELS, fill_value=0)
+    return {label: int(counts[label]) for label in COHORT_LABELS}
+
+
 # ── Public API ─────────────────────────────────────────────────────────────────
 
-def analyze(df: pd.DataFrame, threshold: int = DAYS_THRESHOLD) -> dict:
-    """Compute summary stats and run fault detection across all 5 anomaly classes."""
-    stock_counts = df["StockType"].value_counts()
-    new_count = int(stock_counts.get("New", 0))
-    used_count = int(stock_counts.get("Used", 0))
+def analyze(
+    df: pd.DataFrame,
+    threshold: int = DAYS_THRESHOLD,
+    *,
+    present: set[str] | None = None,
+) -> dict:
+    """Compute summary stats and run fault detection.
 
-    status_counts = df["Status"].value_counts().to_dict()
+    `present` is the set of optional columns the user actually supplied (e.g.
+    {"Status", "Mileage"}). When omitted, all optional columns are assumed
+    present for backward compatibility.
+    """
+    if present is None:
+        present = {"Status", "Mileage"}
+
+    new_mask = df["StockType"].isin(STOCKTYPE_NEW_VALUES)
+    used_mask = df["StockType"].isin(STOCKTYPE_USED_VALUES)
+    demo_mask = df["StockType"].isin(STOCKTYPE_DEMO_VALUES)
+    new_count = int(new_mask.sum())
+    used_count = int(used_mask.sum())
+    demo_count = int(demo_mask.sum())
+
+    status_counts = (
+        df["Status"].value_counts().to_dict() if "Status" in present else {}
+    )
     make_counts = df["MakeName"].value_counts().to_dict()
     model_counts = df["ModelName"].value_counts().head(10).to_dict()
 
     has_msrp = df["MSRP"].notna().any()
     has_age = df["Age"].notna().any()
-    has_mileage = df["Mileage"].notna().any()
+    has_mileage = "Mileage" in present and df["Mileage"].notna().any()
 
     avg_msrp = round(df["MSRP"].mean(), 2) if has_msrp else 0.0
     avg_mileage = round(df["Mileage"].mean(), 0) if has_mileage else 0.0
@@ -79,25 +150,41 @@ def analyze(df: pd.DataFrame, threshold: int = DAYS_THRESHOLD) -> dict:
         min_msrp = max_msrp = 0.0
         min_msrp_stock = max_msrp_stock = "N/A"
 
-    new_mask = df["StockType"] == "New"
-    used_mask = df["StockType"] == "Used"
     avg_new_msrp = round(df.loc[new_mask, "MSRP"].mean(), 2) if (new_mask.any() and has_msrp) else 0.0
     avg_used_msrp = round(df.loc[used_mask, "MSRP"].mean(), 2) if (used_mask.any() and has_msrp) else 0.0
+    avg_demo_msrp = round(df.loc[demo_mask, "MSRP"].mean(), 2) if (demo_mask.any() and has_msrp) else 0.0
+
+    # Phase 1: aging cohorts, carrying cost, concentration
+    cohort_counts = _cohort_counts(df["Age"])
+    carrying_cost_total = round(float(_carrying_cost(df["MSRP"], df["Age"]).sum()), 2)
+    hhi = _herfindahl(make_counts)
 
     # Run fault detection
-    scored = _detect_faults(df, threshold)
-    flagged_mask = scored["FaultReasons"] != ""
+    scored = _detect_faults(df, threshold, present)
+    scored["CarryingCost"] = _carrying_cost(scored["MSRP"], scored["Age"])
+    scored["RecommendedCutPct"] = scored["Age"].apply(_recommended_cut_pct)
+    scored["RecommendedCut$"] = (
+        scored["MSRP"].fillna(0) * scored["RecommendedCutPct"]
+    ).round(0)
 
-    flagged_cols = ["StockNo", "VIN", "Year", "MakeName", "ModelName", "Age", "MSRP", "StockType", "FaultReasons"]
+    flagged_mask = scored["FaultReasons"] != ""
+    flagged_cols = [
+        "StockNo", "VIN", "Year", "MakeName", "ModelName",
+        "Age", "MSRP", "StockType",
+        "CarryingCost", "RecommendedCut$",
+        "FaultReasons",
+    ]
     flagged = scored.loc[flagged_mask, flagged_cols].copy()
     flagged = flagged.sort_values("Age", ascending=False, na_position="last")
 
     pct_flagged = round(len(flagged) / len(df) * 100, 1) if len(df) > 0 else 0.0
+    carrying_cost_flagged = round(float(flagged["CarryingCost"].sum()), 2)
 
     return {
         "total": len(df),
         "new_count": new_count,
         "used_count": used_count,
+        "demo_count": demo_count,
         "status_counts": status_counts,
         "make_counts": make_counts,
         "model_counts": model_counts,
@@ -112,7 +199,14 @@ def analyze(df: pd.DataFrame, threshold: int = DAYS_THRESHOLD) -> dict:
         "max_msrp_stock": max_msrp_stock,
         "avg_new_msrp": avg_new_msrp,
         "avg_used_msrp": avg_used_msrp,
+        "avg_demo_msrp": avg_demo_msrp,
         "pct_flagged": pct_flagged,
         "flagged": flagged,
         "threshold": threshold,
+        # Phase 1 additions
+        "cohort_counts": cohort_counts,
+        "carrying_cost_total": carrying_cost_total,
+        "carrying_cost_flagged": carrying_cost_flagged,
+        "hhi": hhi,
+        "present": list(present),
     }

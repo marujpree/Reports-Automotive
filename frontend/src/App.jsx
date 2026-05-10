@@ -10,13 +10,13 @@ export default function App() {
   const [dealerName, setDealerName] = useState("");
   const [blobUrl, setBlobUrl] = useState(null);
   const [flaggedCsvUrl, setFlaggedCsvUrl] = useState(null);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [errorInfo, setErrorInfo] = useState(null); // { message, missing?, found? }
 
   async function handleSubmit() {
     setStatus("uploading");
     setBlobUrl(null);
     setFlaggedCsvUrl(null);
-    setErrorMsg("");
+    setErrorInfo(null);
 
     const makeFormData = () => {
       const fd = new FormData();
@@ -34,12 +34,16 @@ export default function App() {
 
       // PDF is required — fail hard if it errored
       if (reportResult.status === "rejected") {
-        throw new Error("Network error generating report");
+        throw { message: "Network error generating report" };
       }
       const reportRes = reportResult.value;
       if (!reportRes.ok) {
         const data = await reportRes.json().catch(() => ({}));
-        throw new Error(data.error || `Server error (${reportRes.status})`);
+        throw {
+          message: data.error || `Server error (${reportRes.status})`,
+          missing: data.missing,
+          found: data.found,
+        };
       }
       const pdfBlob = await reportRes.blob();
       setBlobUrl(URL.createObjectURL(pdfBlob));
@@ -52,7 +56,11 @@ export default function App() {
 
       setStatus("done");
     } catch (err) {
-      setErrorMsg(err.message);
+      setErrorInfo({
+        message: err.message || String(err),
+        missing: err.missing,
+        found: err.found,
+      });
       setStatus("error");
     }
   }
@@ -63,7 +71,7 @@ export default function App() {
     setBlobUrl(null);
     setFlaggedCsvUrl(null);
     setFile(null);
-    setErrorMsg("");
+    setErrorInfo(null);
     setStatus("idle");
   }
 
@@ -90,9 +98,27 @@ export default function App() {
           <p className={styles.status}>Generating report…</p>
         )}
 
-        {status === "error" && (
+        {status === "error" && errorInfo && (
           <div className={styles.error}>
-            <strong>Error:</strong> {errorMsg}
+            <strong>Error:</strong> {errorInfo.message}
+            {errorInfo.missing && errorInfo.missing.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <div>Your CSV is missing these required columns:</div>
+                <ul style={{ margin: "0.25rem 0 0.5rem 1.25rem" }}>
+                  {errorInfo.missing.map((col) => (
+                    <li key={col}><code>{col}</code></li>
+                  ))}
+                </ul>
+                {errorInfo.found && errorInfo.found.length > 0 && (
+                  <details style={{ fontSize: "0.85rem", color: "#6b7280" }}>
+                    <summary>Columns we did find</summary>
+                    <div style={{ marginTop: "0.25rem" }}>
+                      {errorInfo.found.join(", ")}
+                    </div>
+                  </details>
+                )}
+              </div>
+            )}
             <button className={styles.resetBtn} onClick={handleReset}>Try again</button>
           </div>
         )}

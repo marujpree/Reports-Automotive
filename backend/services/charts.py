@@ -49,18 +49,55 @@ def make_age_histogram(ages_series: pd.Series) -> bytes:
     return buf.read()
 
 
-def make_msrp_by_type(avg_new_msrp: float, avg_used_msrp: float) -> bytes:
-    """Return a two-bar chart (PNG bytes) comparing avg MSRP for New vs Used."""
-    fig, ax = plt.subplots(figsize=(5, 4))
+def make_msrp_by_type(
+    avg_new_msrp: float,
+    avg_used_msrp: float,
+    avg_demo_msrp: float = 0.0,
+) -> bytes:
+    """Return a bar chart (PNG bytes) comparing avg MSRP across stock types.
+
+    Demo is included only when avg_demo_msrp > 0 (i.e. the dataset has Demo rows).
+    """
+    fig, ax = plt.subplots(figsize=(6, 4))
 
     categories = ["New", "Used"]
     values = [avg_new_msrp, avg_used_msrp]
-    bars = ax.bar(categories, values, color=["#2563eb", "#60a5fa"], edgecolor="white", width=0.5)
+    colors = ["#2563eb", "#60a5fa"]
+    if avg_demo_msrp > 0:
+        categories.append("Demo")
+        values.append(avg_demo_msrp)
+        colors.append("#93c5fd")
+
+    bars = ax.bar(categories, values, color=colors, edgecolor="white", width=0.5)
     ax.bar_label(bars, labels=[f"${v:,.0f}" for v in values], padding=4, fontsize=9)
     ax.set_ylabel("Avg MSRP ($)")
-    ax.set_title("Avg MSRP: New vs Used")
+    ax.set_title("Avg MSRP by Stock Type")
     ax.spines[["top", "right"]].set_visible(False)
     ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, _: f"${x:,.0f}"))
+    plt.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=150)
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()
+
+
+def make_age_cohorts(cohort_counts: dict) -> bytes:
+    """Return a bar chart (PNG bytes) of vehicle counts by aging cohort."""
+    labels = list(cohort_counts.keys())
+    values = list(cohort_counts.values())
+
+    # Color ramp: green → yellow → orange → red as age increases.
+    colors = ["#16a34a", "#84cc16", "#eab308", "#f97316", "#dc2626"][: len(labels)]
+
+    fig, ax = plt.subplots(figsize=(8, 4))
+    bars = ax.bar(labels, values, color=colors, edgecolor="white", width=0.6)
+    ax.bar_label(bars, padding=4, fontsize=9)
+    ax.set_xlabel("Days on Lot")
+    ax.set_ylabel("Vehicles")
+    ax.set_title("Inventory Aging Cohorts")
+    ax.spines[["top", "right"]].set_visible(False)
     plt.tight_layout()
 
     buf = io.BytesIO()

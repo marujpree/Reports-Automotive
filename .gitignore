@@ -146,3 +146,6 @@ venv/
 .venv/
 *.egg-info/
 instance/
+
+# Claude Code local settings
+.claude/settings.local.json
