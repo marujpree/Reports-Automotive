@@ -1,5 +1,5 @@
-<mxfile host="app.diagrams.net" modified="2026-05-03T00:00:00.000Z" agent="AutoReport" version="21.0.0">
-  <diagram id="autoreport-fault-flow" name="Fault Detection Pipeline">
+<mxfile host="app.diagrams.net" modified="2026-05-11T00:00:00.000Z" agent="AutoReport" version="21.0.0">
+  <diagram id="autoreport-fault-flow" name="Data Interpretation &amp; Software Fault Detection">
     <mxGraphModel dx="1422" dy="762" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
       <root>
         <mxCell id="0" />
@@ -8,12 +8,12 @@
         <!-- ═══════════════════════════════════════════════════════════════
              TITLE
         ════════════════════════════════════════════════════════════════ -->
-        <mxCell id="100" value="AutoReport — Fault Detection &amp; Isolation Pipeline" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=16;fontStyle=1;fontColor=#1A3A5C;" vertex="1" parent="1">
-          <mxGeometry x="200" y="20" width="600" height="40" as="geometry" />
+        <mxCell id="100" value="AutoReport — Data Interpretation &amp; Software Fault Detection Pipeline" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=16;fontStyle=1;fontColor=#1A3A5C;" vertex="1" parent="1">
+          <mxGeometry x="200" y="20" width="700" height="40" as="geometry" />
         </mxCell>
 
         <!-- ═══════════════════════════════════════════════════════════════
-             MAIN FLOW — left-center column x=490
+             MAIN FLOW — left-center column x=370-580
         ════════════════════════════════════════════════════════════════ -->
 
         <!-- START -->
@@ -26,9 +26,9 @@
           <mxGeometry x="370" y="170" width="200" height="60" as="geometry" />
         </mxCell>
 
-        <!-- POST /api/report -->
-        <mxCell id="12" value="POST /api/report&#xa;(Flask — app.py)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="380" y="270" width="180" height="50" as="geometry" />
+        <!-- API endpoints -->
+        <mxCell id="12" value="POST /api/analyze · /api/report · /api/flagged-csv&#xa;(Flask — app.py)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="350" y="270" width="240" height="50" as="geometry" />
         </mxCell>
 
         <!-- parse_csv() -->
@@ -42,7 +42,7 @@
         </mxCell>
 
         <!-- Decision: Required columns? -->
-        <mxCell id="15" value="All 10 required&#xa;columns present?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#F5A623;strokeColor=#D4891A;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+        <mxCell id="15" value="All required&#xa;columns present?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#F5A623;strokeColor=#D4891A;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
           <mxGeometry x="390" y="570" width="160" height="80" as="geometry" />
         </mxCell>
 
@@ -51,116 +51,132 @@
           <mxGeometry x="370" y="690" width="200" height="50" as="geometry" />
         </mxCell>
 
-        <!-- analyze() -->
-        <mxCell id="17" value="analyze()&#xa;Compute inventory statistics&#xa;services/analyzer.py" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="370" y="780" width="200" height="60" as="geometry" />
+        <!-- _detect_faults() — 5 rule-based checks -->
+        <mxCell id="17" value="_detect_faults() — services/analyzer.py&#xa;5 rule-based anomaly checks:&#xa;• Duplicate VIN  • High Mileage  • Pricing (z-score)&#xa;• Missing Required Field  • Stale Inventory" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="340" y="780" width="260" height="80" as="geometry" />
         </mxCell>
 
-        <!-- Decision: Age > threshold? -->
-        <mxCell id="18" value="Vehicle Age &gt;&#xa;threshold days?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#E67E22;strokeColor=#CA6F1E;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="400" y="880" width="140" height="80" as="geometry" />
+        <!-- Decision: n >= 100? (ML gate) -->
+        <mxCell id="18" value="n ≥ 100&#xa;records?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#E67E22;strokeColor=#CA6F1E;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="400" y="900" width="140" height="80" as="geometry" />
+        </mxCell>
+
+        <!-- anomaly_ml.attach_scores() — IsolationForest + IQR -->
+        <mxCell id="19" value="anomaly_ml.attach_scores()&#xa;services/anomaly_ml.py&#xa;• IsolationForest on engineered features&#xa;  (price/year, log-mileage, MSRP residual…)&#xa;• IQR outlier per (Make, StockType)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="340" y="1020" width="260" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- severity.classify() -->
+        <mxCell id="20" value="severity.classify() — services/severity.py&#xa;Tier each fault: Low / Medium / High / Critical&#xa;Scaled by magnitude (Age/threshold, |z|, IQR-agree bump)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="330" y="1150" width="280" height="70" as="geometry" />
+        </mxCell>
+
+        <!-- severity.compute_risk_score() -->
+        <mxCell id="21" value="severity.compute_risk_score() — services/severity.py&#xa;0–100 RiskScore = rule severity + ML score (min-max)&#xa;                       + multi-signal correlation bonus&#xa;→ RiskTier (Low / Medium / High / Critical)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="320" y="1260" width="300" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- kpis.summarize_ml() -->
+        <mxCell id="22" value="kpis.summarize_ml() — services/kpis.py&#xa;• Inventory Health Score (composite 0–100)&#xa;• Fault rate per class · Risk-tier distribution&#xa;• MSRP CV per make · Price-to-market gap · Mileage/year" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="320" y="1390" width="300" height="90" as="geometry" />
         </mxCell>
 
         <!-- Generate Charts -->
-        <mxCell id="19" value="Generate 4 Charts (matplotlib)&#xa;• Inventory by Make&#xa;• Age Histogram&#xa;• MSRP by Stock Type&#xa;• Top 10 Models" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="360" y="1020" width="220" height="80" as="geometry" />
+        <mxCell id="23" value="Generate 7 charts (matplotlib) — services/charts.py&#xa;• Inventory by Make  • Age Histogram  • MSRP by Stock Type&#xa;• Top 10 Models  • Risk Tier Distribution&#xa;• MSRP-vs-Age Scatter (by Risk)  • Severity Stacked Bar" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#4A90D9;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="320" y="1520" width="300" height="90" as="geometry" />
         </mxCell>
 
         <!-- build_pdf() -->
-        <mxCell id="20" value="build_pdf() — services/pdf_builder.py&#xa;Page 1: Summary KPIs&#xa;Page 2: Charts&#xa;Page N: Flagged Vehicles Appendix" style="shape=document;whiteSpace=wrap;html=1;fillColor=#1ABC9C;strokeColor=#148F77;fontColor=#ffffff;fontStyle=1;fontSize=10;boundedLbl=1;backgroundOutline=1;size=0.27;" vertex="1" parent="1">
-          <mxGeometry x="360" y="1140" width="220" height="80" as="geometry" />
+        <mxCell id="24" value="build_pdf() — services/pdf_builder.py&#xa;Health-Score banner · Software Fault Detection&#xa;Risk Charts · Top-10 Highest-Risk Vehicles · Aging&#xa;Flagged-Vehicles appendix (Risk + Severity columns)" style="shape=document;whiteSpace=wrap;html=1;fillColor=#1ABC9C;strokeColor=#148F77;fontColor=#ffffff;fontStyle=1;fontSize=10;boundedLbl=1;backgroundOutline=1;size=0.22;" vertex="1" parent="1">
+          <mxGeometry x="330" y="1650" width="280" height="90" as="geometry" />
         </mxCell>
 
         <!-- END -->
-        <mxCell id="21" value="END&#xa;PDF + CSV downloads to browser" style="ellipse;whiteSpace=wrap;html=1;fillColor=#1A3A5C;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="390" y="1260" width="160" height="55" as="geometry" />
+        <mxCell id="25" value="END — Dashboard JSON + PDF + Flagged CSV&#xa;React dashboard renders KPI cards, fault alerts,&#xa;risk scatter, Top-10 Risk table" style="ellipse;whiteSpace=wrap;html=1;fillColor=#1A3A5C;strokeColor=#1A3A5C;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="340" y="1780" width="260" height="70" as="geometry" />
         </mxCell>
 
         <!-- ═══════════════════════════════════════════════════════════════
-             ERROR / ISOLATION NODES — right column x=780
+             ERROR / FALLBACK / ISOLATION NODES — right column x=730
         ════════════════════════════════════════════════════════════════ -->
 
         <!-- Error: Invalid CSV -->
         <mxCell id="30" value="400 Error&#xa;Invalid file format / encoding" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#C0392B;strokeColor=#922B21;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="730" y="465" width="200" height="50" as="geometry" />
+          <mxGeometry x="730" y="465" width="220" height="50" as="geometry" />
         </mxCell>
 
         <!-- Error: Missing columns -->
         <mxCell id="31" value="400 Error&#xa;Missing required columns" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#C0392B;strokeColor=#922B21;fontColor=#ffffff;fontStyle=1;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="730" y="585" width="200" height="50" as="geometry" />
+          <mxGeometry x="730" y="585" width="220" height="50" as="geometry" />
         </mxCell>
 
-        <!-- Flagged Vehicles -->
-        <mxCell id="32" value="ISOLATE: Flagged Vehicles&#xa;Stale Inventory (Age &gt; N days)&#xa;→ Exception Table" style="shape=table;startSize=30;container=0;collapsible=0;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;fillColor=#922B21;strokeColor=#641E16;fontColor=#ffffff;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="720" y="880" width="230" height="80" as="geometry" />
+        <!-- ML skipped fallback -->
+        <mxCell id="32" value="Skip ML scoring&#xa;AnomalyScore = NaN · MLAnomaly = False&#xa;RiskScore falls back to rule severity only" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5A623;strokeColor=#D4891A;fontColor=#ffffff;fontStyle=1;fontSize=10;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="730" y="910" width="220" height="60" as="geometry" />
         </mxCell>
 
-        <!-- Also: flagged-csv endpoint note -->
-        <mxCell id="33" value="Also available:&#xa;GET /api/flagged-csv&#xa;→ CSV download" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#641E16;strokeColor=#922B21;fontColor=#ffffff;fontStyle=1;fontSize=9;dashed=1;" vertex="1" parent="1">
-          <mxGeometry x="730" y="990" width="190" height="50" as="geometry" />
+        <!-- ISOLATE: Flagged records -->
+        <mxCell id="33" value="ISOLATE: Flagged records&#xa;FaultReasons ≠ '' OR MLAnomaly&#xa;→ flagged_records · top_risk[10]" style="shape=table;startSize=30;container=0;collapsible=0;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;fillColor=#922B21;strokeColor=#641E16;fontColor=#ffffff;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="720" y="1280" width="240" height="80" as="geometry" />
+        </mxCell>
+
+        <!-- Flagged CSV export note -->
+        <mxCell id="34" value="Also available:&#xa;GET /api/flagged-csv → CSV download&#xa;(includes RiskScore + RiskTier columns)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#641E16;strokeColor=#922B21;fontColor=#ffffff;fontStyle=1;fontSize=9;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="720" y="1400" width="240" height="60" as="geometry" />
         </mxCell>
 
         <!-- ═══════════════════════════════════════════════════════════════
              ARROWS — main flow (top to bottom)
         ════════════════════════════════════════════════════════════════ -->
 
-        <!-- START → User Input -->
         <mxCell id="50" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="10" target="11" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- User Input → POST /api/report -->
         <mxCell id="51" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="11" target="12" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- POST → parse_csv -->
         <mxCell id="52" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="12" target="13" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- parse_csv → Decision CSV readable -->
         <mxCell id="53" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="13" target="14" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- CSV readable? Yes → required columns? -->
         <mxCell id="54" value="Yes" style="edgeStyle=orthogonalEdgeStyle;fontStyle=1;fontSize=10;" edge="1" source="14" target="15" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- Required columns? Yes → Coerce types -->
         <mxCell id="55" value="Yes" style="edgeStyle=orthogonalEdgeStyle;fontStyle=1;fontSize=10;" edge="1" source="15" target="16" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- Coerce types → analyze() -->
         <mxCell id="56" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="16" target="17" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- analyze() → Age decision -->
         <mxCell id="57" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="17" target="18" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- Age > threshold? No → Generate Charts -->
-        <mxCell id="58" value="No" style="edgeStyle=orthogonalEdgeStyle;fontStyle=1;fontSize=10;" edge="1" source="18" target="19" parent="1">
+        <mxCell id="58" value="Yes" style="edgeStyle=orthogonalEdgeStyle;fontStyle=1;fontSize=10;" edge="1" source="18" target="19" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- Generate Charts → build_pdf -->
         <mxCell id="59" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="19" target="20" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-
-        <!-- build_pdf → END -->
         <mxCell id="60" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="20" target="21" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="61" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="21" target="22" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="62" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="22" target="23" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="63" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="23" target="24" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="64" style="edgeStyle=orthogonalEdgeStyle;" edge="1" source="24" target="25" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
 
         <!-- ═══════════════════════════════════════════════════════════════
-             ARROWS — error branches (right)
+             ARROWS — error / fallback / isolation branches (right column)
         ════════════════════════════════════════════════════════════════ -->
 
         <!-- CSV readable? No → 400 invalid format -->
@@ -173,24 +189,37 @@
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
 
-        <!-- Age > threshold? Yes → Flagged Vehicles -->
-        <mxCell id="72" value="Yes" style="edgeStyle=orthogonalEdgeStyle;fontStyle=1;fontSize=10;exitX=1;exitY=0.5;exitDx=0;exitDy=0;" edge="1" source="18" target="32" parent="1">
+        <!-- n>=100? No → skip ML callout -->
+        <mxCell id="72" value="No" style="edgeStyle=orthogonalEdgeStyle;fontStyle=1;fontSize=10;exitX=1;exitY=0.5;exitDx=0;exitDy=0;" edge="1" source="18" target="32" parent="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
 
-        <!-- Flagged table → build_pdf (merges back) -->
-        <mxCell id="73" value="append to report" style="edgeStyle=orthogonalEdgeStyle;fontStyle=2;fontSize=9;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="32" target="20" parent="1">
+        <!-- skip ML callout re-merges into severity.classify -->
+        <mxCell id="73" value="fallback path" style="edgeStyle=orthogonalEdgeStyle;dashed=1;fontStyle=2;fontSize=9;exitX=0;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="32" target="20" parent="1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="835" y="1180" />
-              <mxPoint x="580" y="1180" />
+              <mxPoint x="730" y="1185" />
             </Array>
           </mxGeometry>
         </mxCell>
 
-        <!-- Flagged → flagged-csv note -->
-        <mxCell id="74" style="edgeStyle=orthogonalEdgeStyle;dashed=1;" edge="1" source="32" target="33" parent="1">
+        <!-- compute_risk_score → ISOLATE flagged -->
+        <mxCell id="74" value="isolate" style="edgeStyle=orthogonalEdgeStyle;fontStyle=1;fontSize=10;exitX=1;exitY=0.5;exitDx=0;exitDy=0;" edge="1" source="21" target="33" parent="1">
           <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ISOLATE → flagged-csv note -->
+        <mxCell id="75" style="edgeStyle=orthogonalEdgeStyle;dashed=1;" edge="1" source="33" target="34" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ISOLATE → build_pdf (appendix merge) -->
+        <mxCell id="76" value="append to PDF" style="edgeStyle=orthogonalEdgeStyle;fontStyle=2;fontSize=9;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="33" target="24" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="840" y="1695" />
+            </Array>
+          </mxGeometry>
         </mxCell>
 
       </root>
