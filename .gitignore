@@ -149,3 +149,6 @@ instance/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Local resume notes
+RESUME_BULLETS.md

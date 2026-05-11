@@ -5,6 +5,37 @@ PRICE_ZSCORE_THRESHOLD = 3.0
 # Annual percentage rate used to estimate floor-plan/carrying cost on MSRP.
 CARRYING_COST_APR = 0.09
 
+# ── ML anomaly detection ─────────────────────────────────────────────────────
+# Below this row count, IsolationForest is skipped (small-N is too noisy) and
+# the risk score falls back to rule-based severity only.
+ML_MIN_SAMPLES = 100
+ML_CONTAMINATION = 0.05
+ML_RANDOM_STATE = 42
+ML_N_ESTIMATORS = 100
+
+# IQR multiplier for non-Gaussian outlier detection (alongside z-score).
+IQR_K = 1.5
+
+# Per-row severity weight applied to the rule_score component.
+SEVERITY_WEIGHTS = {
+    "Low": 5,
+    "Medium": 15,
+    "High": 30,
+    "Critical": 50,
+}
+
+# Risk-tier bucket bounds (inclusive lower, exclusive upper).
+RISK_TIER_BUCKETS = [
+    ("Low", 0, 25),
+    ("Medium", 25, 50),
+    ("High", 50, 75),
+    ("Critical", 75, 101),
+]
+
+# Composite RiskScore formula constants.
+ML_SCORE_SCALE = 50.0       # max ML contribution to RiskScore
+CORRELATION_BONUS = 10.0    # added per extra fault when n_faults > 1
+
 # Banded recommended price cuts for stale inventory.
 # (min_age_inclusive, cut_percentage)
 RECOMMENDED_CUT_BANDS = [

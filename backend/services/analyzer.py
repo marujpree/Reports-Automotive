@@ -11,6 +11,7 @@ from config import (
     STOCKTYPE_NEW_VALUES,
     STOCKTYPE_USED_VALUES,
 )
+from services import anomaly_ml, kpis, severity
 
 
 COHORT_BINS = [0, 30, 60, 90, 180, float("inf")]
@@ -99,6 +100,28 @@ def _cohort_counts(ages: pd.Series) -> dict:
     return {label: int(counts[label]) for label in COHORT_LABELS}
 
 
+# ── Score orchestration (rules → severity → ML → risk) ────────────────────────
+
+def _score_records(
+    df: pd.DataFrame,
+    threshold: int,
+    present: set[str],
+) -> pd.DataFrame:
+    """Run the full scoring pipeline and return a DataFrame with all derived columns.
+
+    Pipeline order matters:
+      1. Rule-based fault detection            → FaultReasons
+      2. ML/IQR anomaly scoring                → AnomalyScore, MLAnomaly, IQRFlag_MSRP
+      3. Severity classification (uses 1+2)    → FaultSeverities, MaxSeverity
+      4. Composite risk score (uses 1+2+3)     → RiskScore, RiskTier
+    """
+    scored = _detect_faults(df, threshold, present)
+    scored = anomaly_ml.attach_scores(scored, present)
+    scored = severity.classify(scored, threshold)
+    scored = severity.compute_risk_score(scored)
+    return scored
+
+
 # ── Public API ─────────────────────────────────────────────────────────────────
 
 def analyze(
@@ -159,26 +182,34 @@ def analyze(
     carrying_cost_total = round(float(_carrying_cost(df["MSRP"], df["Age"]).sum()), 2)
     hhi = _herfindahl(make_counts)
 
-    # Run fault detection
-    scored = _detect_faults(df, threshold, present)
+    # Full scoring pipeline: rules → ML/IQR → severity → risk
+    scored = _score_records(df, threshold, present)
     scored["CarryingCost"] = _carrying_cost(scored["MSRP"], scored["Age"])
     scored["RecommendedCutPct"] = scored["Age"].apply(_recommended_cut_pct)
     scored["RecommendedCut$"] = (
         scored["MSRP"].fillna(0) * scored["RecommendedCutPct"]
     ).round(0)
 
-    flagged_mask = scored["FaultReasons"] != ""
+    flagged_mask = (scored["FaultReasons"] != "") | scored.get(
+        "MLAnomaly", pd.Series(False, index=scored.index)
+    ).fillna(False).astype(bool)
     flagged_cols = [
         "StockNo", "VIN", "Year", "MakeName", "ModelName",
         "Age", "MSRP", "StockType",
         "CarryingCost", "RecommendedCut$",
-        "FaultReasons",
+        "RiskScore", "RiskTier", "MaxSeverity",
+        "FaultReasons", "FaultSeverities",
     ]
-    flagged = scored.loc[flagged_mask, flagged_cols].copy()
-    flagged = flagged.sort_values("Age", ascending=False, na_position="last")
+    available_cols = [c for c in flagged_cols if c in scored.columns]
+    flagged = scored.loc[flagged_mask, available_cols].copy()
+    flagged = flagged.sort_values(
+        ["RiskScore", "Age"], ascending=[False, False], na_position="last"
+    )
 
     pct_flagged = round(len(flagged) / len(df) * 100, 1) if len(df) > 0 else 0.0
     carrying_cost_flagged = round(float(flagged["CarryingCost"].sum()), 2)
+
+    ml_summary = kpis.summarize_ml(scored, threshold, present)
 
     return {
         "total": len(df),
@@ -202,6 +233,7 @@ def analyze(
         "avg_demo_msrp": avg_demo_msrp,
         "pct_flagged": pct_flagged,
         "flagged": flagged,
+        "scored": scored,
         "threshold": threshold,
         # Phase 1 additions
         "cohort_counts": cohort_counts,
@@ -209,4 +241,6 @@ def analyze(
         "carrying_cost_flagged": carrying_cost_flagged,
         "hhi": hhi,
         "present": list(present),
+        # Phase 2 (ML + risk + extended KPIs)
+        **ml_summary,
     }

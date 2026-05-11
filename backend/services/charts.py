@@ -107,6 +107,106 @@ def make_age_cohorts(cohort_counts: dict) -> bytes:
     return buf.read()
 
 
+_TIER_COLORS = {
+    "Low": "#16a34a",
+    "Medium": "#eab308",
+    "High": "#f97316",
+    "Critical": "#dc2626",
+}
+
+
+def make_risk_histogram(risk_tier_dist: dict) -> bytes:
+    """Bar chart of vehicle counts per RiskTier."""
+    labels = ["Low", "Medium", "High", "Critical"]
+    values = [int(risk_tier_dist.get(l, 0)) for l in labels]
+    colors = [_TIER_COLORS[l] for l in labels]
+
+    fig, ax = plt.subplots(figsize=(8, 4))
+    bars = ax.bar(labels, values, color=colors, edgecolor="white", width=0.6)
+    ax.bar_label(bars, padding=4, fontsize=9)
+    ax.set_xlabel("Risk Tier")
+    ax.set_ylabel("Vehicles")
+    ax.set_title("Risk Tier Distribution")
+    ax.spines[["top", "right"]].set_visible(False)
+    plt.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=150)
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()
+
+
+def make_risk_scatter(scored: pd.DataFrame) -> bytes:
+    """Scatter of MSRP vs Age, point color = RiskTier."""
+    df = scored.dropna(subset=["MSRP", "Age"]).copy()
+    fig, ax = plt.subplots(figsize=(9, 5))
+
+    if df.empty:
+        ax.text(0.5, 0.5, "Insufficient data for scatter plot",
+                ha="center", va="center", transform=ax.transAxes,
+                color="#9ca3af", fontsize=11)
+    else:
+        for tier in ["Low", "Medium", "High", "Critical"]:
+            sub = df[df["RiskTier"] == tier]
+            if sub.empty:
+                continue
+            ax.scatter(
+                sub["Age"], sub["MSRP"],
+                color=_TIER_COLORS[tier],
+                label=tier,
+                alpha=0.65,
+                edgecolor="white",
+                s=28,
+            )
+        ax.legend(title="Risk Tier", loc="upper right", frameon=False, fontsize=9)
+        ax.yaxis.set_major_formatter(
+            matplotlib.ticker.FuncFormatter(lambda x, _: f"${x:,.0f}")
+        )
+
+    ax.set_xlabel("Days on Lot")
+    ax.set_ylabel("MSRP ($)")
+    ax.set_title("Risk Distribution: MSRP vs Days on Lot")
+    ax.spines[["top", "right"]].set_visible(False)
+    plt.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=150)
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()
+
+
+def make_severity_stacked(fault_rate_by_class: dict) -> bytes:
+    """Horizontal stacked bar — one row per fault class, segments by severity."""
+    classes = list(fault_rate_by_class.keys())
+    tiers = ["Low", "Medium", "High", "Critical"]
+
+    data = {tier: [fault_rate_by_class[c]["severity_distribution"].get(tier, 0) for c in classes]
+            for tier in tiers}
+
+    fig, ax = plt.subplots(figsize=(9, max(4, len(classes) * 0.5)))
+    left = [0] * len(classes)
+    for tier in tiers:
+        values = data[tier]
+        ax.barh(classes, values, left=left, color=_TIER_COLORS[tier],
+                edgecolor="white", label=tier)
+        left = [l + v for l, v in zip(left, values)]
+
+    ax.set_xlabel("Vehicles")
+    ax.set_title("Fault Class Breakdown by Severity")
+    ax.invert_yaxis()
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(title="Severity", loc="lower right", frameon=False, fontsize=9)
+    plt.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=150)
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()
+
+
 def make_top_models(model_counts: dict) -> bytes:
     """Return a horizontal bar chart (PNG bytes) of the top 10 models by count."""
     sorted_models = sorted(model_counts.items(), key=lambda x: x[1], reverse=True)

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import DownloadButton from "./components/DownloadButton.jsx";
+import ResultsDashboard from "./components/ResultsDashboard.jsx";
 import UploadForm from "./components/UploadForm.jsx";
 import styles from "./App.module.css";
 
@@ -10,12 +11,14 @@ export default function App() {
   const [dealerName, setDealerName] = useState("");
   const [blobUrl, setBlobUrl] = useState(null);
   const [flaggedCsvUrl, setFlaggedCsvUrl] = useState(null);
+  const [stats, setStats] = useState(null);
   const [errorInfo, setErrorInfo] = useState(null); // { message, missing?, found? }
 
   async function handleSubmit() {
     setStatus("uploading");
     setBlobUrl(null);
     setFlaggedCsvUrl(null);
+    setStats(null);
     setErrorInfo(null);
 
     const makeFormData = () => {
@@ -27,28 +30,34 @@ export default function App() {
     };
 
     try {
-      const [reportResult, csvResult] = await Promise.allSettled([
+      const [analyzeResult, reportResult, csvResult] = await Promise.allSettled([
+        fetch("/api/analyze", { method: "POST", body: makeFormData() }),
         fetch("/api/report", { method: "POST", body: makeFormData() }),
         fetch("/api/flagged-csv", { method: "POST", body: makeFormData() }),
       ]);
 
-      // PDF is required — fail hard if it errored
-      if (reportResult.status === "rejected") {
-        throw { message: "Network error generating report" };
+      // Analyze JSON is the primary signal — fail hard if it errored.
+      if (analyzeResult.status === "rejected") {
+        throw { message: "Network error analyzing inventory" };
       }
-      const reportRes = reportResult.value;
-      if (!reportRes.ok) {
-        const data = await reportRes.json().catch(() => ({}));
+      const analyzeRes = analyzeResult.value;
+      if (!analyzeRes.ok) {
+        const data = await analyzeRes.json().catch(() => ({}));
         throw {
-          message: data.error || `Server error (${reportRes.status})`,
+          message: data.error || `Server error (${analyzeRes.status})`,
           missing: data.missing,
           found: data.found,
         };
       }
-      const pdfBlob = await reportRes.blob();
-      setBlobUrl(URL.createObjectURL(pdfBlob));
+      const analyzeJson = await analyzeRes.json();
+      setStats(analyzeJson);
 
-      // CSV is optional — don't block on failure
+      // PDF is best-effort — render dashboard even if it fails.
+      if (reportResult.status === "fulfilled" && reportResult.value.ok) {
+        const pdfBlob = await reportResult.value.blob();
+        setBlobUrl(URL.createObjectURL(pdfBlob));
+      }
+
       if (csvResult.status === "fulfilled" && csvResult.value.ok) {
         const csvBlob = await csvResult.value.blob();
         setFlaggedCsvUrl(URL.createObjectURL(csvBlob));
@@ -70,74 +79,81 @@ export default function App() {
     if (flaggedCsvUrl) URL.revokeObjectURL(flaggedCsvUrl);
     setBlobUrl(null);
     setFlaggedCsvUrl(null);
+    setStats(null);
     setFile(null);
     setErrorInfo(null);
     setStatus("idle");
   }
 
+  const isDone = status === "done" && stats;
+
   return (
-    <div className={styles.container}>
+    <div className={isDone ? styles.containerWide : styles.container}>
       <header className={styles.header}>
         <h1 className={styles.title}>AutoReport</h1>
-        <p className={styles.subtitle}>Upload a car inventory CSV — get back an instant PDF report.</p>
+        <p className={styles.subtitle}>
+          Visualize and interpret dealer inventory data with software fault detection and ML-based risk scoring.
+        </p>
       </header>
 
-      <main className={styles.card}>
-        <UploadForm
-          file={file}
-          onFileChange={setFile}
-          onSubmit={handleSubmit}
-          isLoading={status === "uploading"}
-          threshold={threshold}
-          onThresholdChange={setThreshold}
-          dealerName={dealerName}
-          onDealerNameChange={setDealerName}
-        />
+      {!isDone && (
+        <main className={styles.card}>
+          <UploadForm
+            file={file}
+            onFileChange={setFile}
+            onSubmit={handleSubmit}
+            isLoading={status === "uploading"}
+            threshold={threshold}
+            onThresholdChange={setThreshold}
+            dealerName={dealerName}
+            onDealerNameChange={setDealerName}
+          />
 
-        {status === "uploading" && (
-          <p className={styles.status}>Generating report…</p>
-        )}
+          {status === "uploading" && (
+            <p className={styles.status}>Analyzing inventory…</p>
+          )}
 
-        {status === "error" && errorInfo && (
-          <div className={styles.error}>
-            <strong>Error:</strong> {errorInfo.message}
-            {errorInfo.missing && errorInfo.missing.length > 0 && (
-              <div style={{ marginTop: "0.5rem" }}>
-                <div>Your CSV is missing these required columns:</div>
-                <ul style={{ margin: "0.25rem 0 0.5rem 1.25rem" }}>
-                  {errorInfo.missing.map((col) => (
-                    <li key={col}><code>{col}</code></li>
-                  ))}
-                </ul>
-                {errorInfo.found && errorInfo.found.length > 0 && (
-                  <details style={{ fontSize: "0.85rem", color: "#6b7280" }}>
-                    <summary>Columns we did find</summary>
-                    <div style={{ marginTop: "0.25rem" }}>
-                      {errorInfo.found.join(", ")}
-                    </div>
-                  </details>
-                )}
-              </div>
-            )}
-            <button className={styles.resetBtn} onClick={handleReset}>Try again</button>
-          </div>
-        )}
+          {status === "error" && errorInfo && (
+            <div className={styles.error}>
+              <strong>Error:</strong> {errorInfo.message}
+              {errorInfo.missing && errorInfo.missing.length > 0 && (
+                <div style={{ marginTop: "0.5rem" }}>
+                  <div>Your CSV is missing these required columns:</div>
+                  <ul style={{ margin: "0.25rem 0 0.5rem 1.25rem" }}>
+                    {errorInfo.missing.map((col) => (
+                      <li key={col}><code>{col}</code></li>
+                    ))}
+                  </ul>
+                  {errorInfo.found && errorInfo.found.length > 0 && (
+                    <details style={{ fontSize: "0.85rem", color: "#6b7280" }}>
+                      <summary>Columns we did find</summary>
+                      <div style={{ marginTop: "0.25rem" }}>
+                        {errorInfo.found.join(", ")}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              )}
+              <button className={styles.resetBtn} onClick={handleReset}>Try again</button>
+            </div>
+          )}
+        </main>
+      )}
 
-        {status === "done" && blobUrl && (
-          <div className={styles.success}>
-            <DownloadButton blobUrl={blobUrl} />
-            {flaggedCsvUrl && (
-              <DownloadButton
-                blobUrl={flaggedCsvUrl}
-                filename="flagged_vehicles.csv"
-                label="Download Flagged Vehicles (CSV)"
-                autoDownload={false}
-              />
-            )}
-            <button className={styles.resetBtn} onClick={handleReset}>Upload another</button>
-          </div>
-        )}
-      </main>
+      {isDone && (
+        <ResultsDashboard stats={stats}>
+          {blobUrl && <DownloadButton blobUrl={blobUrl} />}
+          {flaggedCsvUrl && (
+            <DownloadButton
+              blobUrl={flaggedCsvUrl}
+              filename="flagged_vehicles.csv"
+              label="Download Flagged Vehicles (CSV)"
+              autoDownload={false}
+            />
+          )}
+          <button className={styles.resetBtn} onClick={handleReset}>Upload another</button>
+        </ResultsDashboard>
+      )}
     </div>
   );
 }
